@@ -86,3 +86,7 @@ O motor e o backtest são distribuídos com conteúdo idêntico nos repositório
 
 Referências: [ranking público CoinMarketCap](https://coinmarketcap.com/api/documentation/pro-api-reference/keyless-public-api), [Binance Spot API](https://developers.binance.com/docs/binance-spot-api-docs), [OKX Market Data](https://www.okx.com/docs-v5/en/), [Bybit V5 Market Data](https://bybit-exchange.github.io/docs/v5/market/kline), [KuCoin Market Data](https://www.kucoin.com/docs-new/rest/spot-trading/market-data/get-klines).
 
+
+## Atualização de 07/12/2026
+
+O scanner avalia cada ativo pelos critérios do próprio setup. O veto global baseado na EMA 22, RSI e MACD do BTC foi removido de todas as regras, no dashboard e no Telegram. Score, confirmação do ativo, risco e deduplicação permanecem aplicados.

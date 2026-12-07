@@ -97,7 +97,7 @@ function pullback1hConfirmationCriteria(extension, day, confirmation, one) {
   const confirmed = confirmation.close >= confirmation.ema51 && confirmation.aligned && confirmation.rising && (confirmation.pivot.bullish || confirmation.pattern.bullish || confirmation.momentum) && one.previousSellerExhaustion !== false;
   return { valid: macro && pullback1h && confirmed, pullback1h, confirmed };
 }
-const VERSION = '2026-11-11-venues-bybit-okx-binance-kucoin-v1';
+const VERSION = '2026-12-07-independent-asset-setups-v1';
 const SOURCES = Object.freeze({ spot: 'https://data-api.binance.vision/api/v3', futures: 'https://fapi.binance.com/fapi/v1', futuresData: 'https://fapi.binance.com/futures/data', okx: 'https://www.okx.com/api/v5', bybit: 'https://api.bybit.com/v5/market', kucoin: 'https://api.kucoin.com/api/v1', mexc: 'https://api.mexc.com/api/v3', ranking: 'https://api.coingecko.com/api/v3', cmc: 'https://pro-api.coinmarketcap.com/public-api/v3', paprika: 'https://api.coinpaprika.com/v1' });
 const DEFAULTS = Object.freeze({ minScore: 90, minVolume: 1000000, assetLimit: 700, strategy: 'both', maxSignals: 20, enforceRiskPolicy: false, maxEntryDeviationPct: 2, minimumRewardRisk: 1.7, allowMexcTradfi: true });
 const INTERVALS = ['1w', '1d', '4h', '2h', '1h'];
@@ -214,11 +214,6 @@ function vwapRetestCriteria(series, analyses, timeframe) {
   const average=candles.slice(-21,-1).reduce((sum,c)=>sum+c.volume,0)/20, volumeRatio=current.volume/Math.max(average,Number.EPSILON), retest=candles.slice(-4,-1).some((c,index)=>c.low<=vwap[i-3+index]*1.003&&c.close>=vwap[i-3+index]*.997), brokeRecently=candles.slice(-12,-1).some((c,index)=>c.close<=vwap[i-11+index])&&current.close>value, buyer=current.close>current.open&&(timing.pattern.bullish||timing.buyerDominance), squeezeReleased=bands.squeezed.slice(-7,-1).some(Boolean)&&!bands.squeezed[i], cvdRising=cvd[i]>cvd[Math.max(0,i-6)];
   const macro=!analyses.extension.blocked&&analyses.day.close>=analyses.day.ema80*.98&&analyses.four.close>=analyses.four.ema51&&analyses.four.rsi>=45;
   return {valid:macro&&brokeRecently&&retest&&buyer&&volumeRatio>=1.5, vwap:value, volumeRatio, retest, brokeRecently, buyer, macro, squeezeReleased, cvdRising};
-}
-function marketRegimeGate(analyses) {
-  const four=analyses?.four;
-  const veto=Boolean(four&&four.close<four.ema22&&(four.macdHistogram<0||four.rsi<48));
-  return {available:Boolean(four),vetoLongs:veto,status:veto?'VETO':'NORMAL',label:veto?'Veto Sistêmico Ativo: BTC em tendência de baixa intradiária':'Regime BTC liberado para novos LONGs',close:four?.close??null,ema22:four?.ema22??null,rsi:four?.rsi??null,macdHistogram:four?.macdHistogram??null};
 }
 function rsiEmaRecoveryCriteria(series, analyses, timeframe) {
   const candles=timeframe==='8h'?resampleHourly(series['1h'],8):series[timeframe];
@@ -457,7 +452,7 @@ async function marketUniverse(getJson, options = DEFAULTS) {
   const venueJobs=[['BINANCE',loadBinance],['OKX',loadOkx],['BYBIT',loadBybit],['KUCOIN',loadKucoin]];
   const venueSettled=await Promise.allSettled(venueJobs.map(([,load])=>load()));
   venueSettled.forEach((result,index)=>{const venue=venueJobs[index][0];if(result.status==='fulfilled')venueBooks.set(venue,result.value);else warnings.push(`${venue}: ${result.reason.message}`);});
-  if(!venueBooks.has('BINANCE'))warnings.push('Binance indisponível: o regime BTC e derivativos continuam em modo de proteção.');
+  if(!venueBooks.has('BINANCE'))warnings.push('Binance indisponível: consulta de derivativos pode ficar indisponível.');
   function selectVenue(base,minVolume=0){for(const venue of VENUE_PRIORITY){const pair=selectVenuePair(venueBooks.get(venue),base,minVolume);if(pair)return pair;}return null;}
   const primaryJobs=[['CoinGecko',async()=>{const rows=[];for(let page=1;page<=Math.ceil(config.assetLimit/250);page++){const coins=await getJson(`${SOURCES.ranking}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${page}&sparkline=false`);if(!Array.isArray(coins)||!coins.length)throw new Error('Ranking indisponível');rows.push(...coins);}return rows.map(c=>({...c,rank:Number(c.market_cap_rank)}));}],['CoinMarketCap',async()=>{const result=await getJson(`${SOURCES.cmc}/cryptocurrency/listings/latest?start=1&limit=${config.assetLimit}&convert=USD&sort=market_cap&sort_dir=desc`);if(!Array.isArray(result.data)||(result.status?.error_code != null && Number(result.status.error_code)!==0))throw new Error(result.status?.error_message||'Ranking inválido');return result.data.map(c=>({...c,rank:Number(c.cmc_rank)}));}]];
   let jobs=primaryJobs, settled=await Promise.allSettled(primaryJobs.map(([,load])=>load()));
@@ -568,11 +563,9 @@ async function scanMarket(getJson,options=DEFAULTS,onProgress=()=>{}) {
   const config=settings(options), clock=await getJson(`${SOURCES.spot}/time`), asOf=Number(clock.serverTime);
   if(!Number.isFinite(asOf))throw new Error('Horário Binance inválido.');
   const universe=await marketUniverse(getJson,{...config,asOf}), signals=[], failures=[], diagnostics=universe.candidateAudit.filter(item=>item.status==='excluded').map(item=>({...item,reasons:[item.reason]})), warnings=[...universe.warnings];let next=0,done=0;
-  let marketRegime={available:false,vetoLongs:false,status:'UNAVAILABLE',label:'Regime BTC indisponível'};
-  try { const btc=analyseSet(await fetchSeries(getJson,'BTCUSDT',asOf,SOURCES.spot)); marketRegime=marketRegimeGate(btc); if(marketRegime.vetoLongs)warnings.push(marketRegime.label); }
-  catch(error){ warnings.push(`Regime BTC indisponível: ${error.message}`); }
+  const marketRegime={available:false,vetoLongs:false,status:'DISABLED',label:'Ativos avaliados independentemente da tendência do BTC'};
   const needsRecovery=(config.strategies||[config.strategy]).includes('rsi-ema-recovery')||config.strategy==='both';
-  async function worker(){while(next<universe.assets.length){const asset=universe.assets[next++];const audit={symbol:asset.symbol,name:asset.name,rank:asset.rank,source:asset.source,quoteAsset:asset.quoteAsset,exchangeSymbol:asset.exchangeSymbol,volume:asset.volume,status:'rejected',reasons:[]};try{const source=sourceForAsset(asset),series=await fetchSeries(getJson,asset.exchangeSymbol||asset.symbol,asOf,source,needsRecovery?800:210), trace=[], signal=evaluate(asset,series,config,trace);audit.reasons=trace.filter(item=>item.reason).map(item=>`${item.strategy}: ${item.reason}`);if(signal&&marketRegime.vetoLongs&&signal.direction==='LONG'){audit.reasons=[marketRegime.label];}else if(signal){signals.push(signal);audit.status='signal';audit.score=signal.score;audit.strategy=signal.strategyName;}else if(!audit.reasons.length)audit.reasons=['Não atingiu todos os filtros do setup'];}catch(error){failures.push({symbol:asset.symbol,source:asset.source,exchangeSymbol:asset.exchangeSymbol,error:error.message});audit.status='error';audit.reasons=[`Falha de consulta: ${error.message}`];}diagnostics.push(audit);onProgress(++done,universe.assets.length);}}
+  async function worker(){while(next<universe.assets.length){const asset=universe.assets[next++];const audit={symbol:asset.symbol,name:asset.name,rank:asset.rank,source:asset.source,quoteAsset:asset.quoteAsset,exchangeSymbol:asset.exchangeSymbol,volume:asset.volume,status:'rejected',reasons:[]};try{const source=sourceForAsset(asset),series=await fetchSeries(getJson,asset.exchangeSymbol||asset.symbol,asOf,source,needsRecovery?800:210), trace=[], signal=evaluate(asset,series,config,trace);audit.reasons=trace.filter(item=>item.reason).map(item=>`${item.strategy}: ${item.reason}`);if(signal){signals.push(signal);audit.status='signal';audit.score=signal.score;audit.strategy=signal.strategyName;}else if(!audit.reasons.length)audit.reasons=['Não atingiu todos os filtros do setup'];}catch(error){failures.push({symbol:asset.symbol,source:asset.source,exchangeSymbol:asset.exchangeSymbol,error:error.message});audit.status='error';audit.reasons=[`Falha de consulta: ${error.message}`];}diagnostics.push(audit);onProgress(++done,universe.assets.length);}}
   await Promise.all(Array.from({length:Math.min(4,universe.assets.length)},worker));
   if(universe.assets.length && failures.length===universe.assets.length)throw new Error(`Todas as ${failures.length} consultas de ativos falharam: ${failures[0].error}`);
   const qualified=consolidate(signals,config.maxSignals), selected=[];
@@ -580,6 +573,6 @@ async function scanMarket(getJson,options=DEFAULTS,onProgress=()=>{}) {
   return {signals:selected,assets:universe.assets.length,eligibleAssets:universe.assets.length,requestedLimit:universe.requestedLimit,rankingCandidates:universe.rankingCandidates,diagnostics,mode:universe.mode,failures,warnings,marketRegime,asOf,config,engineVersion:VERSION};
 }
 
-return Object.freeze({last,sma,ema,rsi,atr,macd,adx,stochRsi,candlePattern,bullishPivot,supportResistance,weeklyExtension,analyseTimeframe,rsiOversoldWatchCriteria,lateEntry,pullbackStochCriteria,aggressivePullbackCriteria,pullback1hConfirmationCriteria,compressionExpansion1hCriteria,resampleHourly,anchoredWeeklyVwap,bollingerKeltner,cvdProxy,vwapRetestCriteria,rsiEmaRecoveryCriteria,marketRegimeGate,normalizeFundingRate,derivativesGate,fetchBinanceDerivatives,VERSION,SOURCES,DEFAULTS,STRATEGIES,VENUE_PRIORITY,QUOTE_PRIORITY,baseOf,canonicalSymbol,sourceForAsset,sourceLabel,settings,closedCandles,confirmedMacro,analyseSet,evaluateAnalyses,evaluate,compareSignals,consolidate,isFresh,rankingLabel,isTradfiTokenized,marketUniverse,fetchSeries,vehicle,scanMarket});
+return Object.freeze({last,sma,ema,rsi,atr,macd,adx,stochRsi,candlePattern,bullishPivot,supportResistance,weeklyExtension,analyseTimeframe,rsiOversoldWatchCriteria,lateEntry,pullbackStochCriteria,aggressivePullbackCriteria,pullback1hConfirmationCriteria,compressionExpansion1hCriteria,resampleHourly,anchoredWeeklyVwap,bollingerKeltner,cvdProxy,vwapRetestCriteria,rsiEmaRecoveryCriteria,normalizeFundingRate,derivativesGate,fetchBinanceDerivatives,VERSION,SOURCES,DEFAULTS,STRATEGIES,VENUE_PRIORITY,QUOTE_PRIORITY,baseOf,canonicalSymbol,sourceForAsset,sourceLabel,settings,closedCandles,confirmedMacro,analyseSet,evaluateAnalyses,evaluate,compareSignals,consolidate,isFresh,rankingLabel,isTradfiTokenized,marketUniverse,fetchSeries,vehicle,scanMarket});
 });
 
