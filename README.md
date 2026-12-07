@@ -11,11 +11,11 @@ O diário e as preferências continuam no navegador. O dashboard opera como scan
 ## Padrão comum
 
 - Score mínimo **90**, com opções **85** e **100**. Score mede confluência técnica, não probabilidade estatística de acerto.
-- Top **1.000 por capitalização em cada fonte**, os setups selecionados e volume mínimo de **US$ 1 milhão** nas últimas 24h **do próprio par spot da corretora selecionada**.
+- Top **1.000 por capitalização em cada fonte**, os setups selecionados e volume mínimo de **US$ 1 milhão** nas últimas 24h, somando os pares spot **USDT + USDC do ativo na mesma corretora**.
 - CoinGecko e CoinMarketCap selecionam o universo por capitalização: união dos top N de cada fonte, sem duplicar o mesmo par. A união pode exceder N; somente pares spot USDT ou USDC negociáveis na Binance, OKX, Bybit ou KuCoin e com o volume mínimo são analisados. BTC/ETH continuam excluídos.
 - CoinMarketCap usa a API pública oficial sem chave. O painel acessa pelo servidor local, pois a fonte não libera acesso direto do navegador. Cada sinal informa fonte e posição no ranking; símbolo duplicado dentro de uma fonte é ignorado nessa fonte para evitar atribuição ambígua.
 - Se um ranking falhar, o outro mantém a busca com aviso de cobertura parcial. Se ambos falharem, a consulta é interrompida com erro explícito; não escolhe ativos por volume fora dos rankings. Estar no ranking não acrescenta pontos nem substitui a confirmação técnica.
-- Candles fechados nativos de 1W, 1D, 4H, 2H e 1H: prioridade exata **Bybit → OKX → Binance → KuCoin**, com USDT antes de USDC. Não troca a fonte por falha de consulta ou volume baixo. Todos os tempos do ativo usam a mesma corretora, com volume real em USDT do par. O horário da Binance fixa o instante de corte da consulta.
+- Candles fechados nativos de 1W, 1D, 4H, 2H e 1H: prioridade exata **Bybit → OKX → Binance → KuCoin**, com USDT antes de USDC. Não troca a fonte por falha de consulta ou volume baixo. Todos os tempos do ativo usam a mesma corretora, com volume de elegibilidade somado de USDT + USDC na corretora; preço e candles vêm de um único par, o de maior volume. O horário da Binance fixa o instante de corte da consulta.
 - A cobertura automática continua sendo o universo cripto por capitalização e pares spot USDT/USDC. Contratos TradFi/RWA, commodities, índices e ações da Bybit exigem um adaptador próprio de contrato, sessões e risco; portanto não são misturados silenciosamente ao scanner cripto.
 - O cabeçalho mostra o **Fear & Greed Index** de cripto, da Alternative.me. É contexto diário de mercado, atualizado no painel a cada cinco minutos e não é um gatilho nem bloqueio de sinal.
 - Confirmação alinhada e crescente em 1D/4H/2H, com 1H alinhado e momentum positivo; contexto semanal sem euforia.
@@ -90,3 +90,7 @@ Referências: [ranking público CoinMarketCap](https://coinmarketcap.com/api/doc
 ## Atualização de 07/12/2026
 
 O scanner avalia cada ativo pelos critérios do próprio setup. O veto global baseado na EMA 22, RSI e MACD do BTC foi removido de todas as regras, no dashboard e no Telegram. Score, confirmação do ativo, risco e deduplicação permanecem aplicados.
+
+### Volume combinado USDT + USDC — 07/12/2026
+
+O filtro de volume soma o giro de 24h dos pares spot USDT e USDC do mesmo ativo dentro da mesma corretora. Não soma volumes entre corretoras, nem entre spot e futuros. Para preço, candles e entrada, usa somente o par com maior volume dessa corretora. O retorno do motor preserva o volume individual do par e os componentes da soma. Exemplo: SYRUP/USDT 723.369,54 + SYRUP/USDC 348.842,50 = 1.072.212,04, suficiente para o filtro de 1 milhão; os demais critérios continuam obrigatórios.

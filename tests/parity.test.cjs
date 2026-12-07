@@ -87,6 +87,25 @@ test('Bybit assume o ativo quando Binance e OKX não atendem o volume mínimo',a
  const get=async url=>{if(url.includes('data-api.binance.vision')&&url.endsWith('/exchangeInfo'))return {symbols:[{symbol:'ALTUSDT',baseAsset:'ALT',quoteAsset:'USDT',status:'TRADING',isSpotTradingAllowed:true}]};if(url.includes('data-api.binance.vision')&&url.includes('/ticker/24hr'))return [{symbol:'ALTUSDT',quoteVolume:100}];if(url.includes('okx.com'))return {data:[]};if(url.includes('api.bybit.com')&&url.includes('instruments-info'))return {result:{list:[{symbol:'ALTUSDT',baseCoin:'ALT',quoteCoin:'USDT',status:'Trading'}]}};if(url.includes('api.bybit.com')&&url.includes('tickers'))return {result:{list:[{symbol:'ALTUSDT',turnover24h:2000000,lastPrice:2}]}};if(url.includes('api.kucoin.com'))return {data:[]};return provider(url);};
  const result=await Core.marketUniverse(get,{assetLimit:50});assert.deepEqual(result.assets.map(a=>[a.symbol,a.source,a.exchangeSymbol,a.volume]),[['ALTUSDT','BYBIT','ALTUSDT',2000000]]);assert.deepEqual(plain(result),plain(await web.marketUniverse(get,{assetLimit:50})));
 });
+test('volume soma USDT+USDC por corretora, preserva par e não soma entre corretoras',async()=>{
+ for(const venue of ['BINANCE','BYBIT','OKX','KUCOIN']){
+  const get=async url=>{
+   const source=url.includes('binance')?'BINANCE':url.includes('bybit')?'BYBIT':url.includes('okx')?'OKX':url.includes('kucoin')?'KUCOIN':null;
+   if(!source){if(url.includes('coingecko'))return [{symbol:'alt',name:'Alt',market_cap_rank:1}];throw Error('ranking ausente');}
+   const rows=source===venue?['USDT','USDC'].map((quote,i)=>({quote,volume:i?600000:400000})):[];
+   if(source==='BINANCE')return url.endsWith('/exchangeInfo')?{symbols:rows.map(r=>({symbol:'ALT'+r.quote,baseAsset:'ALT',quoteAsset:r.quote,status:'TRADING',isSpotTradingAllowed:true}))}:rows.map(r=>({symbol:'ALT'+r.quote,quoteVolume:r.volume,lastPrice:2}));
+   if(source==='BYBIT')return {result:{list:rows.map(r=>({symbol:'ALT'+r.quote,baseCoin:'ALT',quoteCoin:r.quote,status:'Trading',turnover24h:r.volume,lastPrice:2}))}};
+   if(source==='OKX')return {data:rows.map(r=>({instId:'ALT-'+r.quote,baseCcy:'ALT',quoteCcy:r.quote,state:'live',volCcy24h:r.volume,last:2}))};
+   return {data:url.includes('/symbols')?rows.map(r=>({symbol:'ALT-'+r.quote,baseCurrency:'ALT',quoteCurrency:r.quote,enableTrading:true})):{ticker:rows.map(r=>({symbol:'ALT-'+r.quote,volValue:r.volume,last:2}))}};
+  };
+  const result=await Core.marketUniverse(get,{assetLimit:50}),asset=result.assets[0];
+  assert.equal(result.assets.length,1);assert.equal(asset.source,venue);assert.equal(asset.volume,1000000);assert.equal(asset.pairVolume,600000);assert.equal(asset.quoteAsset,'USDC');assert.equal(asset.volumePairs.length,2);
+  assert.deepEqual(plain(result),plain(await web.marketUniverse(get,{assetLimit:50})));
+  assert.equal((await Core.marketUniverse(get,{assetLimit:50,minVolume:2000000})).assets.length,0);
+ }
+ const get=async url=>{if(url.includes('coingecko'))return [{symbol:'alt',name:'Alt',market_cap_rank:1}];if(url.includes('binance'))return url.endsWith('/exchangeInfo')?{symbols:[{symbol:'ALTUSDT',baseAsset:'ALT',quoteAsset:'USDT',status:'TRADING'}]}:[{symbol:'ALTUSDT',quoteVolume:600000}];if(url.includes('bybit'))return {result:{list:[{symbol:'ALTUSDC',baseCoin:'ALT',quoteCoin:'USDC',status:'Trading',turnover24h:600000}]}};throw Error('fonte ausente');};
+ assert.equal((await Core.marketUniverse(get,{assetLimit:50})).assets.length,0);
+});
 test('ativos tradicionais tokenizados permanecem fora do scanner público',async()=>{
  const provider=rankingProvider({cmc:[{symbol:'KORUB',name:'South Korea Bull ETF bStocks Tokenized Stock',cmc_rank:1}]});
  const get=async url=>{if(url.includes('data-api.binance.vision')&&url.endsWith('/exchangeInfo'))return {symbols:[]};if(url.includes('data-api.binance.vision')&&url.includes('/ticker/24hr'))return [];if(url.includes('okx.com'))return {data:[]};if(url.includes('api.bybit.com'))return {result:{list:[]}};if(url.includes('api.kucoin.com'))return {data:[]};return provider(url);};
