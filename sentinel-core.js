@@ -130,7 +130,7 @@ function settings(input = {}) {
   const result = { ...DEFAULTS, ...input };
   const selectedStrategies = Array.isArray(result.strategies) ? [...new Set(result.strategies)] : null;
   if (![0, 85, 90, 100].includes(Number(result.minScore))) throw new Error('Score mínimo deve ser 85, 90, 100 ou todos os scores.');
-  if (![0, 1000000, 2000000, 5000000].includes(Number(result.minVolume))) throw new Error('Volume mínimo inválido.');
+  if (![0, 700000, 800000, 900000, 1000000, 2000000, 3000000, 5000000].includes(Number(result.minVolume))) throw new Error('Volume mínimo inválido.');
   if (!Number.isInteger(Number(result.assetLimit)) || result.assetLimit < 1 || result.assetLimit > 700) throw new Error('Limite de ativos deve estar entre 1 e 700.');
   if (!['both', ...Object.keys(STRATEGIES)].includes(result.strategy)) throw new Error('Setup ao vivo inválido.');
   if (selectedStrategies && (!selectedStrategies.length || selectedStrategies.some(strategy => !Object.hasOwn(STRATEGIES, strategy)))) throw new Error('Selecione ao menos um setup válido.');

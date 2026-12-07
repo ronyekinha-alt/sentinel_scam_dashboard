@@ -94,3 +94,5 @@ O scanner avalia cada ativo pelos critérios do próprio setup. O veto global ba
 ### Volume combinado USDT + USDC — 07/12/2026
 
 O filtro de volume soma o giro de 24h dos pares spot USDT e USDC do mesmo ativo dentro da mesma corretora. Não soma volumes entre corretoras, nem entre spot e futuros. Para preço, candles e entrada, usa somente o par com maior volume dessa corretora. O retorno do motor preserva o volume individual do par e os componentes da soma. Exemplo: SYRUP/USDT 723.369,54 + SYRUP/USDC 348.842,50 = 1.072.212,04, suficiente para o filtro de 1 milhão; os demais critérios continuam obrigatórios.
+
+O seletor de volume de 24h oferece mínimos de US$ 700 mil, 800 mil, 900 mil, 1 milhão (padrão), 2 milhões, 3 milhões e 5 milhões. Todos usam a soma spot USDT + USDC da corretora selecionada. A escolha do painel não altera a configuração agendada do Telegram.
