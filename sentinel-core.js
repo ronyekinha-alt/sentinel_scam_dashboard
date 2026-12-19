@@ -97,7 +97,7 @@ function pullback1hConfirmationCriteria(extension, day, confirmation, one) {
   const confirmed = confirmation.close >= confirmation.ema51 && confirmation.aligned && confirmation.rising && (confirmation.pivot.bullish || confirmation.pattern.bullish || confirmation.momentum) && one.previousSellerExhaustion !== false;
   return { valid: macro && pullback1h && confirmed, pullback1h, confirmed };
 }
-const VERSION = '2026-12-07-usdt-usdc-volume-v1';
+const VERSION = '2026-12-19-local-reversal-v1';
 const SOURCES = Object.freeze({ spot: 'https://data-api.binance.vision/api/v3', futures: 'https://fapi.binance.com/fapi/v1', futuresData: 'https://fapi.binance.com/futures/data', okx: 'https://www.okx.com/api/v5', bybit: 'https://api.bybit.com/v5/market', kucoin: 'https://api.kucoin.com/api/v1', mexc: 'https://api.mexc.com/api/v3', ranking: 'https://api.coingecko.com/api/v3', cmc: 'https://pro-api.coinmarketcap.com/public-api/v3', paprika: 'https://api.coinpaprika.com/v1' });
 const DEFAULTS = Object.freeze({ minScore: 90, minVolume: 1000000, assetLimit: 700, strategy: 'both', maxSignals: 20, enforceRiskPolicy: false, maxEntryDeviationPct: 2, minimumRewardRisk: 1.7, allowMexcTradfi: true });
 const INTERVALS = ['1w', '1d', '4h', '2h', '1h'];
@@ -125,7 +125,27 @@ function isUsRegularMarketSession(asOf = Date.now()) {
   const minute=Number(parts.hour)*60+Number(parts.minute), year=Number(parts.year), month=Number(parts.month)-1, day=Number(parts.day);
   return !['Sat','Sun'].includes(parts.weekday) && !isUsMarketHoliday(year,month,day) && minute>=9*60+30 && minute<16*60;
 }
-const STRATEGIES = Object.freeze({ trend: 'Tendência + pivô', 'aggressive-pullback': 'Pullback 2H + confirmação 4H', 'flexible-pullback-2h': 'Pullback 2H · diário flexível', 'ema-cross-retest-2h': 'Cruzamento EMA 9 + reteste 22/52 · 2H', 'compression-expansion-1h': '1H antecipado · Compressão + expansão', 'vwap-retest-1h-2h': 'Experimental · VWAP semanal + reteste', 'rsi-ema-recovery': 'Experimental · Recuperação RSI + EMA 8/22/80', 'double-oversold-bounce': 'Experimental · Double Oversold Bounce · 2H', '123-trend-breakout': '1-2-3 · tendência + rompimento · 2H', 'bearish-breakdown': 'SHORT · Tendência baixista + rompimento' });
+const STRATEGIES = Object.freeze({ 'local-reversal':'Experimental · Reversão local EMA 8/22 · 1H/2H/4H', trend: 'Tendência + pivô', 'aggressive-pullback': 'Pullback 2H + confirmação 4H', 'flexible-pullback-2h': 'Pullback 2H · diário flexível', 'ema-cross-retest-2h': 'Cruzamento EMA 9 + reteste 22/52 · 2H', 'compression-expansion-1h': '1H antecipado · Compressão + expansão', 'vwap-retest-1h-2h': 'Experimental · VWAP semanal + reteste', 'rsi-ema-recovery': 'Experimental · Recuperação RSI + EMA 8/22/80', 'double-oversold-bounce': 'Experimental · Double Oversold Bounce · 2H', '123-trend-breakout': '1-2-3 · tendência + rompimento · 2H', 'bearish-breakdown': 'SHORT · Tendência baixista + rompimento' });
+// Reversão local: não depende de candles nem tendência de outros tempos.
+function evaluateLocalReversal(asset,series,config,timeframe,reject){
+  const candles=series?.[timeframe];
+  if(!['1h','2h','4h'].includes(timeframe)||!Array.isArray(candles)||candles.length<80)return reject('Reversão local exige 80 candles fechados no gatilho');
+  const timing=analyseTimeframe(candles),closes=candles.map(c=>c.close),e8=ema(closes,8),e22=ema(closes,22),rs=rsi(closes),i=closes.length-1,current=candles[i],previous=candles[i-1];
+  const crossed=Array.from({length:Math.min(6,i-23)},(_,n)=>i-n).some(j=>e8[j]>e22[j]&&e8[j-1]<=e22[j-1]);
+  const recovery=rs.slice(-13,-1).some(value=>Number.isFinite(value)&&value<=45);
+  if(!crossed||!recovery||e8[i]<=e22[i]||e8[i]<=e8[i-2]||current.close<=e22[i])return reject('Reversão local: recuperação do RSI e cruzamento EMA 8/22 ainda não confirmados');
+  if(current.close<=previous.high||current.close<=current.open)return reject('Reversão local: aguardar fechamento comprador acima da máxima anterior');
+  if(timing.rsi<45||timing.rsi>70||timing.relativeVolume<1.2)return reject('Reversão local: exige RSI 45–70 e volume relativo de pelo menos 1,2×');
+  const entry=current.close,stop=Math.min(...candles.slice(-4).map(c=>c.low))-timing.atr*.12,risk=entry-stop,tp2=entry+2*risk,tp3=entry+3*risk;
+  if(![entry,stop,risk,tp2,tp3].every(Number.isFinite)||stop<=0||risk<=0||risk/entry>.08)return reject('Reversão local: stop técnico inválido ou acima de 8%');
+  if((tp2/entry-1)<.03)return reject('Reversão local: alvo 2R abaixo de 3%');
+  if(timing.levels.resistance&&timing.levels.resistance<tp2)return reject('Reversão local: resistência antes do alvo 2R');
+  const latest=Number(asset.price??asset.lastPrice)||entry,maxEntry=(tp2+config.minimumRewardRisk*stop)/(1+config.minimumRewardRisk);
+  if(latest<=stop||latest>=tp2||latest>maxEntry||Math.abs(latest/entry-1)*100>config.maxEntryDeviationPct)return reject('Reversão local: entrada vencida ou distante do gatilho');
+  const score=Math.min(100,90+(timing.relativeVolume>=1.5?5:0)+(timing.rsi>=50?3:0)+(timing.strong?2:0));
+  if(score<config.minScore)return reject(`Score ${score}, abaixo do mínimo ${config.minScore}`);
+  return {...asset,direction:'LONG',strategy:'local-reversal',strategyName:STRATEGIES['local-reversal'],setup:STRATEGIES['local-reversal'],tier:'WATCH',tierLabel:'REVERSÃO LOCAL · EXPERIMENTAL',triggerTimeframe:timeframe,triggerLabel:timeframe.toUpperCase(),timeframe:timeframe.toUpperCase(),score,entry,stop,tp2,tp3,target:tp2,maxEntry,minimumRewardRisk:config.minimumRewardRisk,candleTime:current.time,rsi:timing.rsi,adx:timing.adx,volumeRatio:timing.relativeVolume,context:'Reversão no próprio gatilho; Diário e Semanal não bloqueiam. '+(timeframe==='1h'?'Day trade':'Day trade / swing trade'),trigger:`EMA 8/22 · recuperação RSI · rompimento fechado · volume ${timing.relativeVolume.toFixed(2)}×`,entryWarning:'Experimental: validar estrutura no gráfico; stop técnico e alvo 2R.',riskPct:risk/entry,maxLeverage:1,riskTier:'HIGH_RISK_SPOT',engineVersion:VERSION};
+}
 function settings(input = {}) {
   const result = { ...DEFAULTS, ...input };
   const selectedStrategies = Array.isArray(result.strategies) ? [...new Set(result.strategies)] : null;
@@ -345,6 +365,7 @@ function evaluateAnalyses(asset, series, analyses, strategy, options = DEFAULTS,
   const config = settings(options);
   const diagnostic = arguments[6];
   const reject = reason => { if (diagnostic && !diagnostic.reason) diagnostic.reason = reason; return null; };
+  if(strategy==='local-reversal')return evaluateLocalReversal(asset,series,config,triggerTimeframe,reject);
   if (!analyses || !Object.hasOwn(STRATEGIES,strategy) || !['1h','2h','4h','8h','1d'].includes(triggerTimeframe)) return reject('Dados de candles insuficientes ou configuração inválida');
   if (strategy==='bearish-breakdown') return evaluateBearishBreakdown(asset,series,analyses,config,triggerTimeframe,reject);
   if (strategy==='double-oversold-bounce') return evaluateDoubleOversoldBounce(asset,series,analyses,config,triggerTimeframe,reject);
@@ -494,7 +515,7 @@ async function marketUniverse(getJson, options = DEFAULTS) {
   } else { mode=`market cap (${sources.join(' + ')})`; candidates=[...merged.values()]; }
   const candidateAudit=candidates.map(c=>{const base=c.base||baseOf(c.symbol),available=selectVenue(base),pair=selectVenue(base,config.minVolume),stable=isStableAsset(base),tradfi=isTradfiTokenized({...c,...(available?.metadata||{})}),tradfiAllowed=tradfi&&config.allowMexcTradfi&&available?.source==='MEXC'&&isUsRegularMarketSession(config.asOf||Date.now()),source=pair?.source||available?.source,volume=pair?.volume||available?.volume||0;return {symbol:c.symbol,name:c.name,rank:c.rank,source,quoteAsset:pair?.quoteAsset||available?.quoteAsset,exchangeSymbol:pair?.exchangeSymbol||available?.exchangeSymbol,volume,tokenized:tradfi,assetClass:tradfi?'TRADFI_TOKENIZED':'CRYPTO',status:pair&&!stable&&(!tradfi||tradfiAllowed)?'eligible':'excluded',reason:stable?'Stablecoin excluída do scanner':tradfi&&!config.allowMexcTradfi?'Ativo tradicional tokenizado desativado na configuração':tradfi&&available?.source!=='MEXC'?'Ativo tradicional tokenizado permitido apenas no spot MEXC':tradfi&&!isUsRegularMarketSession(config.asOf||Date.now())?'Ativo tradicional tokenizado fora do pregão regular dos EUA':!available?'Par com volume conversível para USD não encontrado nas corretoras configuradas':`Volume ${volume.toLocaleString('en-US',{maximumFractionDigits:0})} abaixo do mínimo de US$ ${config.minVolume.toLocaleString('en-US')}`};});
   const seen=new Set();
-  const assets=candidates.map(c=>{const pair=selectVenue(c.base||baseOf(c.symbol),config.minVolume),available=selectVenue(c.base||baseOf(c.symbol)),tradfi=isTradfiTokenized({...c,...(available?.metadata||{})});if(!pair||tradfi&&(!config.allowMexcTradfi||pair.source!=='MEXC'||!isUsRegularMarketSession(config.asOf||Date.now())))return null;return {...c,source:pair.source,exchangeSymbol:pair.exchangeSymbol,quoteAsset:pair.quoteAsset,volume:pair.volume,volume24h:pair.volume,pairVolume:pair.pairVolume,volumeBasis:pair.volumeBasis,volumePairs:pair.volumePairs,price:pair.price,lastPrice:pair.price,tokenized:tradfi,assetClass:tradfi?'TRADFI_TOKENIZED':'CRYPTO'};}).filter(a=>a&&!['BTCUSDT','ETHUSDT'].includes(a.symbol)&&!isStableAsset(a.base||a.symbol)&&(!a.tokenized||a.source==='MEXC')&&!seen.has(a.symbol)&&(seen.add(a.symbol),true)).sort((a,b)=>a.rank-b.rank||a.symbol.localeCompare(b.symbol));
+  const assets=candidates.map(c=>{const pair=selectVenue(c.base||baseOf(c.symbol),config.minVolume),available=selectVenue(c.base||baseOf(c.symbol)),tradfi=isTradfiTokenized({...c,...(available?.metadata||{})});if(!pair||tradfi&&(!config.allowMexcTradfi||pair.source!=='MEXC'||!isUsRegularMarketSession(config.asOf||Date.now())))return null;return {...c,marketAlternatives:VENUE_PRIORITY.map(venue=>selectVenuePair(venueBooks.get(venue),c.base||baseOf(c.symbol),config.minVolume)).filter(Boolean).map(p=>({source:p.source,exchangeSymbol:p.exchangeSymbol,quoteAsset:p.quoteAsset,volume:p.volume,volume24h:p.volume,price:p.price,lastPrice:p.price,pairVolume:p.pairVolume,volumeBasis:p.volumeBasis,volumePairs:p.volumePairs})),source:pair.source,exchangeSymbol:pair.exchangeSymbol,quoteAsset:pair.quoteAsset,volume:pair.volume,volume24h:pair.volume,pairVolume:pair.pairVolume,volumeBasis:pair.volumeBasis,volumePairs:pair.volumePairs,price:pair.price,lastPrice:pair.price,tokenized:tradfi,assetClass:tradfi?'TRADFI_TOKENIZED':'CRYPTO'};}).filter(a=>a&&!['BTCUSDT','ETHUSDT'].includes(a.symbol)&&!isStableAsset(a.base||a.symbol)&&(!a.tokenized||a.source==='MEXC')&&!seen.has(a.symbol)&&(seen.add(a.symbol),true)).sort((a,b)=>a.rank-b.rank||a.symbol.localeCompare(b.symbol));
   return {assets,mode,warnings,rankings,requestedLimit:config.assetLimit,rankingCandidates:candidates.length,candidateAudit};
 }
 function venueFromSource(source) {
@@ -513,6 +534,8 @@ function normaliseVenueCandles(raw,venue,interval,asOf){
   if(venue==='KUCOIN'){const rows=Array.isArray(raw?.data)?raw.data:[];return rows.map(row=>({time:+row[0]*1000,closeTime:+row[0]*1000+intervalMs(interval)-1,open:+row[1],close:+row[2],high:+row[3],low:+row[4],volume:+row[5],takerBuyVolume:null})).filter(c=>c.closeTime<asOf&&[c.time,c.closeTime,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)).sort((a,b)=>a.time-b.time);}
   return [];
 }
+let okxQueue=Promise.resolve();
+function readOkx(getJson,url){const task=okxQueue.then(async()=>{for(let attempt=0;attempt<4;attempt++){try{const result=await getJson(url);if(result?.code&&result.code!=='0')throw Error('OKX '+result.code+': '+result.msg);return result;}catch(error){if(!/429|50011|rate limit/i.test(error.message)||attempt===3)throw error;await new Promise(resolve=>setTimeout(resolve,1000*2**attempt));}}});okxQueue=task.catch(()=>{}).then(()=>new Promise(resolve=>setTimeout(resolve,250)));return task;}
 async function fetchSeries(getJson,symbol,asOf,source=SOURCES.spot,hourlyLimit=210) {
   const limitFor=interval=>interval==='1h'?hourlyLimit:210;
   const venue=venueFromSource(source);
@@ -528,8 +551,8 @@ async function fetchSeries(getJson,symbol,asOf,source=SOURCES.spot,hourlyLimit=2
     return {...native,'2h':resampleHourly(native['1h'],2)};
   }
   if(venue==='OKX'){
-    const bars={'1w':'1Wutc','1d':'1Dutc','4h':'4Hutc','2h':'2Hutc','1h':'1Hutc'};
-    const values=await Promise.all(INTERVALS.map(interval=>getJson(`${SOURCES.okx}/market/candles?instId=${encodeURIComponent(symbol)}&bar=${bars[interval]}&limit=${limitFor(interval)}`).then(raw=>normaliseVenueCandles(raw,'OKX',interval,asOf))));
+    const bars={'1w':'1Wutc','1d':'1Dutc','4h':'4H','2h':'2H','1h':'1H'};
+    const values=await Promise.all(INTERVALS.map(interval=>readOkx(getJson,`${SOURCES.okx}/market/candles?instId=${encodeURIComponent(symbol)}&bar=${bars[interval]}&limit=${limitFor(interval)}`).then(raw=>normaliseVenueCandles(raw,'OKX',interval,asOf))));
     return Object.fromEntries(INTERVALS.map((interval,i)=>[interval,values[i]]));
   }
   if(venue==='BYBIT'){
@@ -577,7 +600,19 @@ async function scanMarket(getJson,options=DEFAULTS,onProgress=()=>{}) {
   const universe=await marketUniverse(getJson,{...config,asOf}), signals=[], failures=[], diagnostics=universe.candidateAudit.filter(item=>item.status==='excluded').map(item=>({...item,reasons:[item.reason]})), warnings=[...universe.warnings];let next=0,done=0;
   const marketRegime={available:false,vetoLongs:false,status:'DISABLED',label:'Ativos avaliados independentemente da tendência do BTC'};
   const needsRecovery=(config.strategies||[config.strategy]).includes('rsi-ema-recovery')||config.strategy==='both';
-  async function worker(){while(next<universe.assets.length){const asset=universe.assets[next++];const audit={symbol:asset.symbol,name:asset.name,rank:asset.rank,source:asset.source,quoteAsset:asset.quoteAsset,exchangeSymbol:asset.exchangeSymbol,volume:asset.volume,status:'rejected',reasons:[]};try{const source=sourceForAsset(asset),series=await fetchSeries(getJson,asset.exchangeSymbol||asset.symbol,asOf,source,needsRecovery?800:210), trace=[], signal=evaluate(asset,series,config,trace);audit.reasons=trace.filter(item=>item.reason).map(item=>`${item.strategy}: ${item.reason}`);if(signal){signals.push(signal);audit.status='signal';audit.score=signal.score;audit.strategy=signal.strategyName;}else if(!audit.reasons.length)audit.reasons=['Não atingiu todos os filtros do setup'];}catch(error){failures.push({symbol:asset.symbol,source:asset.source,exchangeSymbol:asset.exchangeSymbol,error:error.message});audit.status='error';audit.reasons=[`Falha de consulta: ${error.message}`];}diagnostics.push(audit);onProgress(++done,universe.assets.length);}}
+  async function worker(){while(next<universe.assets.length){
+    const original=universe.assets[next++],attempts=original.marketAlternatives?.length?original.marketAlternatives:[original];let success=false;const errors=[];
+    for(const candidate of attempts){const asset={...original,...candidate};try{
+      const series=await fetchSeries(getJson,asset.exchangeSymbol||asset.symbol,asOf,sourceForAsset(asset),needsRecovery?800:210);
+      if(!['1h','2h','4h'].some(tf=>series[tf]?.length>=80))throw new Error('Candles insuficientes em todos os gatilhos');
+      const trace=[],signal=evaluate(asset,series,config,trace),audit={symbol:asset.symbol,name:asset.name,rank:asset.rank,source:asset.source,quoteAsset:asset.quoteAsset,exchangeSymbol:asset.exchangeSymbol,volume:asset.volume,status:signal?'signal':'rejected',reasons:trace.filter(item=>item.reason).map(item=>item.strategy+': '+item.reason)};
+      if(signal){signals.push(signal);audit.score=signal.score;audit.strategy=signal.strategyName;}
+      if(errors.length){audit.sourceFallback=errors;warnings.push(asset.symbol+': contingência para '+asset.source+' após '+errors.map(x=>x.source).join(', '));}
+      diagnostics.push(audit);success=true;break;
+    }catch(error){errors.push({source:asset.source,error:error.message});}}
+    if(!success){failures.push({symbol:original.symbol,source:original.source,error:errors.map(x=>x.source+': '+x.error).join('; ')});diagnostics.push({symbol:original.symbol,status:'error',reasons:errors.map(x=>x.source+': '+x.error)});}
+    onProgress(++done,universe.assets.length);
+  }}
   await Promise.all(Array.from({length:Math.min(4,universe.assets.length)},worker));
   if(universe.assets.length && failures.length===universe.assets.length)throw new Error(`Todas as ${failures.length} consultas de ativos falharam: ${failures[0].error}`);
   const qualified=consolidate(signals,config.maxSignals), selected=[];

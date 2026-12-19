@@ -96,3 +96,11 @@ O scanner avalia cada ativo pelos critérios do próprio setup. O veto global ba
 O filtro de volume soma o giro de 24h dos pares spot USDT e USDC do mesmo ativo dentro da mesma corretora. Não soma volumes entre corretoras, nem entre spot e futuros. Para preço, candles e entrada, usa somente o par com maior volume dessa corretora. O retorno do motor preserva o volume individual do par e os componentes da soma. Exemplo: SYRUP/USDT 723.369,54 + SYRUP/USDC 348.842,50 = 1.072.212,04, suficiente para o filtro de 1 milhão; os demais critérios continuam obrigatórios.
 
 O seletor de volume de 24h oferece mínimos de US$ 700 mil, 800 mil, 900 mil, 1 milhão (padrão), 2 milhões, 3 milhões e 5 milhões. Todos usam a soma spot USDT + USDC da corretora selecionada. A escolha do painel não altera a configuração agendada do Telegram.
+
+## Reversão local e contingência — 19/12/2026
+
+Novo setup experimental LONG local-reversal em 1H/2H/4H: no próprio gatilho, RSI tocou 45 ou menos nos 12 candles anteriores, EMA 8 cruzou acima da EMA 22 nos últimos seis, EMA 8 ascendente e preço acima da EMA 22; fechamento comprador acima da máxima anterior; RSI atual 45–70 e volume relativo mínimo 1,2. Stop abaixo das mínimas de quatro candles com margem 0,12 ATR, risco até 8%, TP 2R mínimo 3%, sem resistência antes de 2R, limite de entrada preservando 1,7R. Não exige Diário/Semanal ou BTC. Usa alerta experimental e veículo SPOT. Score é confluência, não probabilidade validada. Não foi apresentado como estratégia com desempenho comprovado.
+
+Contingência de candles: tenta mercados elegíveis do mesmo ativo na ordem Bybit, OKX, Binance, KuCoin após erro de consulta ou ausência de 80 candles em todos os gatilhos. Troca integralmente preço, par, volume e candles para a nova fonte; rejeição técnica não provoca troca para procurar um sinal. OKX usa fila compartilhada com espaçamento e backoff para HTTP 429. O diagnóstico registra cada troca e as falhas finais.
+
+Telegram registra lastScanAt e avisa cobertura parcial ou lacuna superior a 90 minutos, limitado a um aviso a cada seis horas. O cron do GitHub permanece sem garantia de pontualidade; corrigir a frequência real exige um agendador externo ou serviço contínuo. A alteração do workflow dispara uma consulta imediata usando as regras novas.
